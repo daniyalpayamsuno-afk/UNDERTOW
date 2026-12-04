@@ -1,0 +1,53 @@
+name: Build UNDERTOW
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            artifact: UNDERTOW-Windows-x64-VST3
+          - os: macos-15
+            artifact: UNDERTOW-macOS-Universal-VST3-AU
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure Windows
+        if: runner.os == 'Windows'
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+      - name: Configure macOS
+        if: runner.os == 'macOS'
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release '-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64' -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+      - name: Compile
+        run: cmake --build build --config Release --parallel 2
+      - name: Run DSP checks
+        run: ctest --test-dir build -C Release --output-on-failure --no-tests=error
+      - name: Package Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $plugin = 'build/Undertow_artefacts/Release/VST3/UNDERTOW.vst3'
+          if (!(Test-Path -LiteralPath $plugin)) { throw "VST3 bundle missing" }
+          Compress-Archive -Path $plugin -DestinationPath UNDERTOW-Windows.zip
+      - name: Package macOS
+        if: runner.os == 'macOS'
+        run: |
+          set -eu
+          mkdir stage
+          cp -R build/Undertow_artefacts/Release/VST3/UNDERTOW.vst3 stage/
+          cp -R build/Undertow_artefacts/Release/AU/UNDERTOW.component stage/
+          ditto -c -k stage UNDERTOW-macOS.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: UNDERTOW-*.zip
+          if-no-files-found: error
+
